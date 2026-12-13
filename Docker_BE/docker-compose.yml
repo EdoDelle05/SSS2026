@@ -1,0 +1,76 @@
+services:
+  backend:
+    build: ./backend
+    image: banking-backend:v1
+    container_name: banking-backend
+    command: ["--root-path", "/api"]
+    environment:
+      KEYCLOAK_ISSUER: "http://localhost:8080/realms/banking"
+      KEYCLOAK_JWKS_URL: "http://keycloak:8080/realms/banking/protocol/openid-connect/certs"
+    networks: [banking-net]
+
+  frontend:
+    build: ./frontend
+    image: banking-frontend:v1
+    container_name: banking-frontend
+    networks: [banking-net]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.3.5
+    container_name: keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_HOSTNAME: "http://localhost:8080"
+      KC_PROXY_HEADERS: "xforwarded"
+    env_file: [.env]
+    ports:
+      - "8180:8080"
+    configs:
+      - source: banking-realm
+        target: /opt/keycloak/data/import/banking-realm.json
+    networks: [banking-net]
+
+  proxy:
+    build: ./nginx
+    image: banking-proxy:v1
+    container_name: banking-proxy
+    ports:
+      - "8080:8080"
+    depends_on: [frontend, backend, keycloak]
+    networks: [banking-net]
+
+configs:
+  banking-realm:
+    content: |
+      {
+        "realm": "banking",
+        "enabled": true,
+        "registrationAllowed": true,
+        "clients": [{
+          "clientId": "banking-frontend",
+          "enabled": true,
+          "publicClient": true,
+          "standardFlowEnabled": true,
+          "directAccessGrantsEnabled": false,
+          "redirectUris": ["http://localhost:8080/*"],
+          "webOrigins": ["http://localhost:8080"],
+          "attributes": {
+            "pkce.code.challenge.method": "S256",
+            "post.logout.redirect.uris": "http://localhost:8080/*##http://localhost:8080"
+          },
+          "protocolMappers": [{
+            "name": "banking-api-audience",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-audience-mapper",
+            "config": {
+              "included.custom.audience": "banking-api",
+              "access.token.claim": "true",
+              "id.token.claim": "false"
+            }
+          }]
+        }]
+      }
+
+networks:
+  banking-net:
+    driver: bridge
